@@ -153,6 +153,227 @@
     h: 128,
   };
 
+  // Opening shelves stay clear. Each creature moves differently, and they
+  // show up one stretch at a time: pace, swing, drift, snap, hop, then chase.
+  const sting = {
+    mite: "A mite turned you back",
+    pendulum: "The pendulum brushed you back",
+    moth: "A moth fluttered you back",
+    hopper: "A hopper sprang you back",
+    snap: "The blossom snapped shut",
+    scout: "A scout hurried you back",
+  };
+
+  function makeEnemies() {
+    const miteShelf = platforms[6];
+    const swingLeft = platforms[7];
+    const swingRight = platforms[8];
+    const mothRight = platforms[9];
+    const snapShelf = platforms[10];
+    const hopShelf = platforms[11];
+    const scoutShelf = platforms[13];
+    const miteW = 36;
+    const miteH = 28;
+    const hopW = 34;
+    const hopH = 30;
+    const scoutW = 40;
+    const scoutH = 26;
+    return [
+      {
+        kind: "mite",
+        x: miteShelf.x + 130,
+        y: miteShelf.y - miteH,
+        w: miteW,
+        h: miteH,
+        dir: 1,
+        speed: 68,
+        minX: miteShelf.x + 124,
+        maxX: miteShelf.x + miteShelf.w - miteW - 20,
+        phase: 0.4,
+      },
+      {
+        kind: "pendulum",
+        ax: (swingLeft.x + swingLeft.w + swingRight.x) / 2,
+        ay: swingRight.y - 252,
+        len: 150,
+        amp: 1,
+        rate: 1.15,
+        phase: 0.4,
+        w: 30,
+        h: 30,
+        x: swingLeft.x,
+        y: swingRight.y - 80,
+        theta: 0,
+      },
+      {
+        kind: "moth",
+        x: swingRight.x - 24,
+        y: mothRight.y - 96,
+        w: 42,
+        h: 22,
+        dir: 1,
+        speed: 50,
+        minX: swingRight.x - 24,
+        maxX: swingRight.x + swingRight.w + 28,
+        baseY: mothRight.y - 84,
+        amp: 18,
+        bob: 2.2,
+        phase: 0.4,
+      },
+      {
+        kind: "snap",
+        x: snapShelf.x + snapShelf.w - 40,
+        y: snapShelf.y - 40,
+        w: 34,
+        h: 40,
+        open: 1.65,
+        warn: 0.42,
+        shut: 0.62,
+        phase: 0.55,
+      },
+      {
+        kind: "hopper",
+        x: hopShelf.x + 204,
+        y: hopShelf.y - hopH,
+        w: hopW,
+        h: hopH,
+        dir: 1,
+        minX: hopShelf.x + 204,
+        maxX: hopShelf.x + 268,
+        landX: hopShelf.x + 204,
+        hopDist: 64,
+        hopH: 86,
+        ground: hopShelf.y,
+        wait: 0.95,
+        air: 0.52,
+        timer: 0.2,
+      },
+      {
+        kind: "scout",
+        x: scoutShelf.x + 240,
+        y: scoutShelf.y - scoutH,
+        w: scoutW,
+        h: scoutH,
+        dir: -1,
+        vx: 0,
+        minX: scoutShelf.x + 120,
+        maxX: scoutShelf.x + 350,
+        homeX: scoutShelf.x + 240,
+        accel: 520,
+        maxSpeed: 120,
+        alert: 0,
+        phase: 1.1,
+      },
+    ];
+  }
+
+  const enemies = makeEnemies();
+
+  function pingpong(enemy, dt) {
+    enemy.x += enemy.dir * enemy.speed * dt;
+    if (enemy.x <= enemy.minX) {
+      enemy.x = enemy.minX;
+      enemy.dir = 1;
+    } else if (enemy.x >= enemy.maxX) {
+      enemy.x = enemy.maxX;
+      enemy.dir = -1;
+    }
+  }
+
+  function updatePendulum(enemy) {
+    enemy.theta = Math.sin(time * enemy.rate + enemy.phase) * enemy.amp;
+    const cx = enemy.ax + Math.sin(enemy.theta) * enemy.len;
+    const cy = enemy.ay + Math.cos(enemy.theta) * enemy.len;
+    enemy.x = cx - enemy.w / 2;
+    enemy.y = cy - enemy.h / 2;
+  }
+
+  function updateMoth(enemy, dt) {
+    pingpong(enemy, dt);
+    const cy = enemy.baseY + Math.sin(time * enemy.bob + enemy.phase) * enemy.amp;
+    enemy.y = cy - enemy.h / 2;
+  }
+
+  function updateHopper(enemy, dt) {
+    const wasAir = enemy.timer >= enemy.wait;
+    enemy.timer += dt;
+    if (enemy.timer >= enemy.wait + enemy.air) {
+      enemy.timer -= enemy.wait + enemy.air;
+      enemy.landX += enemy.dir * enemy.hopDist;
+      const ahead = enemy.landX + enemy.dir * enemy.hopDist;
+      if (ahead < enemy.minX || ahead > enemy.maxX) enemy.dir *= -1;
+    }
+    if (enemy.timer < enemy.wait) {
+      enemy.x = enemy.landX;
+      enemy.y = enemy.ground - enemy.h;
+      if (wasAir && !reduceMotion) {
+        burst(enemy.x + enemy.w / 2, enemy.ground, ["#c4a36a", "#efe2c4"], 4);
+      }
+      return;
+    }
+    const u = (enemy.timer - enemy.wait) / enemy.air;
+    enemy.x = enemy.landX + enemy.dir * enemy.hopDist * u;
+    enemy.y = enemy.ground - enemy.h - Math.sin(u * Math.PI) * enemy.hopH;
+  }
+
+  function updateScout(enemy, dt) {
+    const feet = enemy.y + enemy.h;
+    const dx = player.x + player.w / 2 - (enemy.x + enemy.w / 2);
+    const see = state === "play"
+      && Math.abs(player.y + player.h - feet) < 18
+      && Math.abs(dx) < 220;
+    if (see) {
+      enemy.dir = Math.sign(dx) || enemy.dir;
+      enemy.vx += enemy.dir * enemy.accel * dt;
+      enemy.alert = 1;
+    } else {
+      enemy.alert = Math.max(0, enemy.alert - dt * 2);
+      const homeDx = enemy.homeX - enemy.x;
+      if (Math.abs(homeDx) > 6) {
+        const homeDir = Math.sign(homeDx);
+        enemy.vx += homeDir * enemy.accel * 0.4 * dt;
+        enemy.dir = homeDir;
+      } else {
+        enemy.vx -= enemy.vx * Math.min(1, dt * 4);
+      }
+    }
+    enemy.vx = clamp(enemy.vx, -enemy.maxSpeed, enemy.maxSpeed);
+    enemy.x += enemy.vx * dt;
+    if (enemy.x < enemy.minX) {
+      enemy.x = enemy.minX;
+      enemy.vx = Math.abs(enemy.vx) * 0.25;
+    } else if (enemy.x > enemy.maxX) {
+      enemy.x = enemy.maxX;
+      enemy.vx = -Math.abs(enemy.vx) * 0.25;
+    }
+    enemy.phase += dt * 6;
+  }
+
+  function updateEnemies(dt) {
+    for (const enemy of enemies) {
+      if (enemy.kind === "mite") {
+        pingpong(enemy, dt);
+        enemy.phase += dt * 7;
+      } else if (enemy.kind === "pendulum") updatePendulum(enemy);
+      else if (enemy.kind === "moth") updateMoth(enemy, dt);
+      else if (enemy.kind === "hopper") updateHopper(enemy, dt);
+      else if (enemy.kind === "scout") updateScout(enemy, dt);
+    }
+  }
+
+  function snapStage(enemy) {
+    const span = enemy.open + enemy.warn + enemy.shut;
+    let t = (time + enemy.phase) % span;
+    if (t < 0) t += span;
+    if (t < enemy.open) return "open";
+    if (t < enemy.open + enemy.warn) return "warn";
+    return "shut";
+  }
+
+  function threatens(enemy) {
+    return enemy.kind !== "snap" || snapStage(enemy) === "shut";
+  }
+
   function placePlayer(x, y) {
     player.x = x;
     player.y = y;
@@ -472,6 +693,8 @@
     }
     pushOut();
 
+    updateEnemies(dt);
+
     if (player.y > KILL_Y && state === "play") {
       const fallX = player.x + player.w / 2;
       const fallY = player.y + player.h;
@@ -480,6 +703,19 @@
       tone(180, 0.12, "triangle", 0.04);
       toast("Back to the start");
       return;
+    }
+
+    if (state === "play") {
+      for (const enemy of enemies) {
+        if (!threatens(enemy) || !overlaps(player, enemy)) continue;
+        const hitX = player.x + player.w / 2;
+        const hitY = player.y + player.h * 0.45;
+        restart();
+        burst(hitX, hitY, ["#e6c27a", "#e36a58", "#f6e7c4"], 12);
+        tone(150, 0.14, "triangle", 0.05);
+        toast(sting[enemy.kind]);
+        return;
+      }
     }
 
     if (player.onGround) player.coyote = 0.12;
@@ -569,6 +805,16 @@
       state,
       onGround: player.onGround,
       got: blooms.filter((bloom) => bloom.got).length,
+      time,
+      enemies: enemies.map((enemy) => ({
+        kind: enemy.kind,
+        x: enemy.x,
+        y: enemy.y,
+        w: enemy.w,
+        h: enemy.h,
+        dir: enemy.dir || 0,
+        threat: threatens(enemy),
+      })),
     };
   }
 
@@ -898,6 +1144,290 @@
     ctx.fill();
   }
 
+  function groundShadow(x, y, rx) {
+    ctx.fillStyle = "rgba(28, 18, 12, 0.22)";
+    ctx.beginPath();
+    ctx.ellipse(x, y, rx, rx * 0.32, 0, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawMite(enemy) {
+    const cx = enemy.x + enemy.w / 2;
+    const foot = enemy.y + enemy.h;
+    groundShadow(cx, foot + 2, 12);
+    ctx.save();
+    ctx.translate(cx, foot);
+    ctx.scale(enemy.dir, 1);
+    const step = Math.sin(enemy.phase) * 3;
+    ctx.strokeStyle = "#5c4030";
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    for (let i = 0; i < 3; i++) {
+      const hip = -8 + i * 7;
+      ctx.beginPath();
+      ctx.moveTo(hip, -10);
+      ctx.lineTo(hip + step, -2);
+      ctx.stroke();
+    }
+    const shell = ctx.createLinearGradient(-14, -24, 12, -6);
+    shell.addColorStop(0, "#a8752e");
+    shell.addColorStop(1, "#f0d7a2");
+    ctx.fillStyle = shell;
+    ctx.beginPath();
+    ctx.ellipse(-1, -14, 13, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "#4a3018";
+    ctx.lineWidth = 1.5;
+    ctx.stroke();
+    drawGear(2, -18, 5.5, 6, enemy.phase * 0.5, "#e6c27a", "#6d4a22");
+    ctx.fillStyle = "#1c1916";
+    ctx.beginPath();
+    ctx.arc(10, -15, 2.3, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f7f1e4";
+    ctx.beginPath();
+    ctx.arc(10.7, -15.3, 0.8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawPendulum(enemy) {
+    const cx = enemy.x + enemy.w / 2;
+    const cy = enemy.y + enemy.h / 2;
+    ctx.strokeStyle = "#6d4a22";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(enemy.ax, enemy.ay);
+    ctx.lineTo(cx, cy);
+    ctx.stroke();
+    const links = 5;
+    for (let i = 1; i < links; i++) {
+      const t = i / links;
+      ctx.fillStyle = i % 2 ? "#d7a441" : "#8a6230";
+      ctx.beginPath();
+      ctx.arc(enemy.ax + (cx - enemy.ax) * t, enemy.ay + (cy - enemy.ay) * t, 2.2, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.fillStyle = "#5c4030";
+    ctx.beginPath();
+    ctx.arc(enemy.ax, enemy.ay, 4, 0, Math.PI * 2);
+    ctx.fill();
+    groundShadow(cx, cy + enemy.h * 0.7, 10);
+    drawGear(cx, cy, 14, 7, enemy.theta, "#c9842f", "#3a2414");
+    ctx.fillStyle = "#f0d7a2";
+    ctx.beginPath();
+    ctx.arc(cx, cy, 4, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  function drawHopper(enemy) {
+    const cx = enemy.x + enemy.w / 2;
+    const foot = enemy.y + enemy.h;
+    const charging = enemy.timer > enemy.wait - 0.22 && enemy.timer < enemy.wait;
+    groundShadow(cx, enemy.ground + 2, charging ? 14 : 11);
+    ctx.save();
+    ctx.translate(cx, foot);
+    ctx.scale(enemy.dir, 1);
+    if (charging) ctx.scale(1.16, 0.78);
+    ctx.strokeStyle = "#d7a441";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    const coils = 18;
+    for (let i = 0; i <= coils; i++) {
+      const t = i / coils;
+      const px = Math.sin(t * Math.PI * 4) * 5;
+      const py = -2 - t * 12;
+      if (i === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+    ctx.fillStyle = "#1f6a4c";
+    ctx.beginPath();
+    ctx.ellipse(0, -18, 11, 8, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#8fce7a";
+    ctx.beginPath();
+    ctx.ellipse(-2, -21, 6, 3.2, -0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f7f1e4";
+    ctx.beginPath();
+    ctx.arc(7, -19, 2.1, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#1c1916";
+    ctx.beginPath();
+    ctx.arc(7.6, -19, 0.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawMothEnemy(enemy) {
+    const cx = enemy.x + enemy.w / 2;
+    const cy = enemy.y + enemy.h / 2;
+    const flap = reduceMotion ? 0.7 : 0.45 + Math.abs(Math.sin(time * 14 + enemy.phase)) * 0.55;
+    groundShadow(cx, cy + 28, 10);
+    ctx.save();
+    ctx.translate(cx, cy);
+    ctx.scale(enemy.dir, 1);
+    ctx.fillStyle = "rgba(244, 239, 228, 0.9)";
+    ctx.beginPath();
+    ctx.ellipse(-6, -1, 16, 9 * flap, -0.5, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "rgba(231, 181, 106, 0.95)";
+    ctx.beginPath();
+    ctx.ellipse(6, 2, 14, 7 * flap, 0.4, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.strokeStyle = "rgba(109, 74, 34, 0.7)";
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(-16, -1);
+    ctx.lineTo(-2, 0);
+    ctx.moveTo(4, 2);
+    ctx.lineTo(16, 3);
+    ctx.stroke();
+    ctx.fillStyle = "#6d4a22";
+    ctx.beginPath();
+    ctx.ellipse(0, 0, 7, 5, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f0d7a2";
+    ctx.fillRect(-1, -1, 2, 4);
+    ctx.strokeStyle = "#2a2118";
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.moveTo(4, -3);
+    ctx.quadraticCurveTo(12, -8, 14, -12);
+    ctx.moveTo(2, -3);
+    ctx.quadraticCurveTo(8, -9, 8, -13);
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  function drawSnap(enemy) {
+    const stage = snapStage(enemy);
+    const cx = enemy.x + enemy.w / 2;
+    const foot = enemy.y + enemy.h;
+    groundShadow(cx, foot + 2, 11);
+    ctx.save();
+    ctx.translate(cx, foot);
+    ctx.strokeStyle = "#2c241c";
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(0, -2);
+    ctx.lineTo(0, -16);
+    ctx.stroke();
+    ctx.fillStyle = "#c9842f";
+    ctx.beginPath();
+    ctx.moveTo(-8, -14);
+    ctx.lineTo(0, -20);
+    ctx.lineTo(8, -14);
+    ctx.lineTo(5, -10);
+    ctx.lineTo(-5, -10);
+    ctx.closePath();
+    ctx.fill();
+    if (stage === "shut") {
+      ctx.fillStyle = "#8a3a32";
+      ctx.beginPath();
+      ctx.ellipse(0, -24, 12, 10, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.fillStyle = "#e7b56a";
+      ctx.beginPath();
+      ctx.ellipse(0, -24, 7, 5, 0, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = "#f4efe4";
+      ctx.lineWidth = 1.4;
+      for (let i = -2; i <= 2; i++) {
+        ctx.beginPath();
+        ctx.moveTo(i * 3.2, -28);
+        ctx.lineTo(i * 4.2, -33);
+        ctx.stroke();
+      }
+    } else {
+      const shake = stage === "warn" && !reduceMotion ? Math.sin(time * 42) * 1.6 : 0;
+      const petal = stage === "warn" ? "#e36a58" : "#f4efe4";
+      ctx.translate(shake, 0);
+      ctx.fillStyle = "#2f6b45";
+      ctx.beginPath();
+      ctx.ellipse(0, -22, 5, 7, 0, 0, Math.PI * 2);
+      ctx.fill();
+      for (let i = 0; i < 6; i++) {
+        const angle = (i / 6) * Math.PI * 2 + time * 0.2;
+        ctx.fillStyle = petal;
+        ctx.beginPath();
+        ctx.ellipse(Math.cos(angle) * 9, -24 + Math.sin(angle) * 7, 4.2, 6.2, angle, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.fillStyle = stage === "warn" ? "#a8752e" : "#e6c27a";
+      ctx.beginPath();
+      ctx.arc(0, -24, 3.4, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.restore();
+  }
+
+  function drawScout(enemy) {
+    const cx = enemy.x + enemy.w / 2;
+    const foot = enemy.y + enemy.h;
+    groundShadow(cx, foot + 2, 13);
+    ctx.save();
+    ctx.translate(cx, foot);
+    ctx.scale(enemy.dir || 1, 1);
+    const lean = Math.sin(enemy.phase) * Math.min(Math.abs(enemy.vx) / 80, 2);
+    ctx.translate(0, lean);
+    ctx.fillStyle = "#8a6230";
+    ctx.beginPath();
+    ctx.moveTo(-16, -6);
+    ctx.lineTo(12, -8);
+    ctx.lineTo(18, -12);
+    ctx.lineTo(10, -16);
+    ctx.lineTo(-14, -16);
+    ctx.closePath();
+    ctx.fill();
+    const body = ctx.createLinearGradient(-16, -20, 16, -4);
+    body.addColorStop(0, "#f3e0b4");
+    body.addColorStop(1, "#c9842f");
+    ctx.fillStyle = body;
+    ctx.beginPath();
+    ctx.moveTo(-14, -10);
+    ctx.lineTo(8, -12);
+    ctx.lineTo(16, -15);
+    ctx.lineTo(6, -20);
+    ctx.lineTo(-12, -20);
+    ctx.closePath();
+    ctx.fill();
+    ctx.strokeStyle = "#5c4030";
+    ctx.lineWidth = 2;
+    ctx.lineCap = "round";
+    ctx.beginPath();
+    ctx.moveTo(-6, -8);
+    ctx.lineTo(-8, -1);
+    ctx.moveTo(4, -9);
+    ctx.lineTo(7, -1);
+    ctx.stroke();
+    const eye = enemy.alert > 0.2 ? 3.1 : 2.2;
+    ctx.fillStyle = enemy.alert > 0.2 ? "#e36a58" : "#1c1916";
+    ctx.beginPath();
+    ctx.arc(8, -16, eye, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = "#f7f1e4";
+    ctx.beginPath();
+    ctx.arc(8.8, -16.4, 0.9, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
+  function drawEnemies() {
+    for (const enemy of enemies) {
+      const left = enemy.kind === "pendulum" ? Math.min(enemy.x, enemy.ax) : enemy.x;
+      const right = enemy.kind === "pendulum" ? Math.max(enemy.x + enemy.w, enemy.ax) : enemy.x + enemy.w;
+      if (right < cameraX - 80 || left > cameraX + W + 80) continue;
+      if (enemy.kind === "mite") drawMite(enemy);
+      else if (enemy.kind === "pendulum") drawPendulum(enemy);
+      else if (enemy.kind === "moth") drawMothEnemy(enemy);
+      else if (enemy.kind === "hopper") drawHopper(enemy);
+      else if (enemy.kind === "snap") drawSnap(enemy);
+      else if (enemy.kind === "scout") drawScout(enemy);
+    }
+  }
+
   function drawGoal() {
     const pulse = 0.55 + Math.sin(time * 2) * 0.15;
     const glow = ctx.createRadialGradient(goal.x + 36, goal.y + 30, 8, goal.x + 36, goal.y + 40, 160);
@@ -1132,6 +1662,7 @@
       if (bloom.x < cam - 30 || bloom.x > cam + W + 30) continue;
       drawBloom(bloom);
     }
+    drawEnemies();
     drawGoal();
     drawPlayer();
     drawParticles();
